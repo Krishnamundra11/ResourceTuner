@@ -1,0 +1,142 @@
+name: ResourceTuner CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    name: Test, Build & Validate Infra
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv & Python 3.13
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+          enable-cache: true
+
+      - name: Install Python dependencies
+        run: |
+          uv venv .venv --python 3.13
+          uv pip install --python .venv/bin/python -r requirements.txt -c constraints.txt
+
+      - name: Run pytest suite
+        run: .venv/bin/pytest -v
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install, test, and build React frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run test
+          NODE_OPTIONS="--max-old-space-size=1536" npm run build
+
+      - name: Setup Terraform & validate AWS config
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~1.9.0"
+
+      - name: Validate Terraform configuration
+        working-directory: infra
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+      - name: Upload built frontend artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: resourcetuner/dashboard/static/app
+          retention-days: 1
+
+  deploy:
+    name: Rolling Deploy (Node 1 -> Node 2)
+    needs: ci
+    # Safe by default: never touches live EC2 on push until ENABLE_DEPLOY == 'true' or manual workflow_dispatch.
+    if: github.event_name == 'workflow_dispatch' || vars.ENABLE_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built frontend artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: resourcetuner/dashboard/static/app
+
+      - name: Rolling deploy to Primary and Backup EC2 nodes
+        env:
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          NODE1_HOST: ${{ secrets.NODE1_HOST }}
+          NODE2_HOST: ${{ secrets.NODE2_HOST }}
+          PROXY_HOST: ${{ secrets.PROXY_HOST }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          trap 'rm -f ~/.ssh/id_deploy' EXIT
+
+          deploy_node() {
+            local label="$1"
+            local host="$2"
+            echo "=== Deploying ${label} (${host}) ==="
+
+            ssh -i ~/.ssh/id_deploy -o StrictHostKeyChecking=accept-new "ubuntu@${host}" "
+              set -euo pipefail
+              cd /home/ubuntu/ResourceTuner
+              git fetch origin main
+              git reset --hard origin/main
+              export PATH=\"\$HOME/.local/bin:\$PATH\"
+              uv pip install --python venv/bin/python -r requirements.txt -c constraints.txt
+              mkdir -p resourcetuner/dashboard/static/app
+            "
+
+            rsync -az --delete \
+              -e "ssh -i ~/.ssh/id_deploy -o StrictHostKeyChecking=accept-new" \
+              resourcetuner/dashboard/static/app/ \
+              "ubuntu@${host}:/home/ubuntu/ResourceTuner/resourcetuner/dashboard/static/app/"
+
+            ssh -i ~/.ssh/id_deploy -o StrictHostKeyChecking=accept-new "ubuntu@${host}" "
+              set -euo pipefail
+              sudo systemctl restart resourcetuner
+              for i in \$(seq 1 15); do
+                if curl -fsS http://127.0.0.1:8000/api/health; then
+                  echo '${label} healthy!'
+                  exit 0
+                fi
+                sleep 2
+              done
+              sudo journalctl -u resourcetuner -n 50 --no-pager
+              exit 1
+            "
+          }
+
+          deploy_node "Node 1 (Primary)" "$NODE1_HOST"
+          echo "Waiting 6s for HAProxy active check (rise 2 @ 2s) to restore Node 1 before updating Node 2..."
+          sleep 6
+          deploy_node "Node 2 (Backup)" "$NODE2_HOST"
+
+          if [ -n "${PROXY_HOST:-}" ]; then
+            curl -fsS "http://${PROXY_HOST}/api/health"
+            echo "HAProxy public endpoint http://${PROXY_HOST} is healthy!"
+          fi

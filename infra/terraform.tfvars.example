@@ -1,0 +1,6 @@
+# Copy this file to terraform.tfvars (gitignored) and set your values:
+aws_region          = "ap-south-1"
+key_name            = "your-ec2-keypair-name"
+admin_cidr          = "0.0.0.0/0" # Tip: change to YOUR_PUBLIC_IP/32 for tighter SSH security (keep 0.0.0.0/0 if GitHub Actions uses hosted runners)
+app_instance_type   = "t3.small"
+proxy_instance_type = "t3.micro"

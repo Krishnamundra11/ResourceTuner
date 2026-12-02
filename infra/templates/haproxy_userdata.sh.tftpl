@@ -1,0 +1,65 @@
+#!/bin/bash
+set -euo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+exec > >(tee /var/log/haproxy-bootstrap.log) 2>&1
+
+apt-get update
+apt-get install -y haproxy
+
+cat > /etc/haproxy/haproxy.cfg << 'EOF'
+global
+    log /dev/log local0
+    log /dev/log local1 notice
+    chroot /var/lib/haproxy
+    stats socket /run/haproxy/admin.sock mode 660 level admin expose-fd listeners
+    stats timeout 30s
+    user haproxy
+    group haproxy
+    daemon
+    maxconn 2048
+
+defaults
+    log     global
+    mode    http
+    option  httplog
+    option  dontlognull
+    option  forwardfor
+    option  redispatch
+    retries 2
+    timeout connect 3s
+    timeout check   2s
+    timeout client  1h
+    timeout server  1h
+    timeout tunnel  1h
+
+frontend http_in
+    bind *:80
+    default_backend resourcetuner_nodes
+
+backend resourcetuner_nodes
+    mode http
+    balance roundrobin
+    # Active HTTP health check against lightweight /api/health endpoint
+    option httpchk
+    http-check send meth GET uri /api/health
+    http-check expect status 200
+
+    # Active-Passive failover: Node 1 handles all traffic when UP (keeps SSE + SQLite consistent).
+    # If Node 1 fails 2 consecutive checks (4s), traffic routes automatically to Node 2 (backup).
+    server node1 ${node1_ip}:8000 check inter 2s fall 2 rise 2
+    server node2 ${node2_ip}:8000 check inter 2s fall 2 rise 2 backup
+
+listen stats
+    bind *:8404
+    mode http
+    stats enable
+    stats uri /stats
+    stats refresh 5s
+EOF
+
+haproxy -c -f /etc/haproxy/haproxy.cfg
+systemctl enable haproxy
+systemctl restart haproxy
+
+echo "HAProxy failover proxy configured: primary=${node1_ip}:8000 backup=${node2_ip}:8000"

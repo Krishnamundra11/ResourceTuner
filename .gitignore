@@ -100,3 +100,15 @@ Thumbs.db
 .local-share/
 cloudflared
 
+# ------------------------------------------------------------------------------
+# 10. Terraform state & local variable secrets
+# ------------------------------------------------------------------------------
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+crash.*.log
+

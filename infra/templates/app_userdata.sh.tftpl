@@ -1,0 +1,99 @@
+#!/bin/bash
+set -euo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+exec > >(tee /var/log/resourcetuner-bootstrap.log) 2>&1
+
+echo "[node-${node_id}] Starting ResourceTuner EC2 bootstrap..."
+
+# 1. System updates & 4GB swapfile (prevents OOM during npm/docker workloads)
+apt-get update && apt-get upgrade -y
+if [ ! -f /swapfile ]; then
+  fallocate -l 4G /swapfile
+  chmod 600 /swapfile
+  mkswap /swapfile
+  swapon /swapfile
+  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
+# 2. Kernel I/O delay accounting for PSI / disk telemetry
+sysctl -w kernel.task_delayacct=1
+echo "kernel.task_delayacct=1" > /etc/sysctl.d/99-resourcetuner.conf
+
+# 3. Core tools
+apt-get install -y git curl build-essential sysstat ca-certificates gnupg
+
+# 4. Docker CE
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+chmod a+r /etc/apt/keyrings/docker.gpg
+echo \
+  "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu \
+  $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+  > /etc/apt/sources.list.d/docker.list
+apt-get update
+apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin
+usermod -aG docker ubuntu
+
+# 5. Node.js 22 LTS
+curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+apt-get install -y nodejs
+
+# 6. uv + Python 3.13 + application setup as ubuntu user
+sudo -u ubuntu bash << 'EOSU'
+set -euo pipefail
+export HOME=/home/ubuntu
+
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+
+cd "$HOME"
+if [ ! -d ResourceTuner ]; then
+  git clone --branch "${branch}" "${repo_url}" ResourceTuner
+fi
+
+cd "$HOME/ResourceTuner"
+uv python install 3.13
+uv venv venv --python 3.13
+uv pip install --python venv/bin/python -r requirements.txt -c constraints.txt
+
+# Initialize empty .env if missing so systemd boots cleanly
+if [ ! -f .env ]; then
+  cp .env.example .env
+fi
+
+# Build frontend SPA
+cd "$HOME/ResourceTuner/frontend"
+npm ci
+NODE_OPTIONS="--max-old-space-size=1536" npm run build
+
+# Build simulation Docker images
+cd "$HOME/ResourceTuner"
+./venv/bin/python scripts/run_scenario.py build || true
+EOSU
+
+# 7. systemd daemon for ResourceTuner dashboard
+cat > /etc/systemd/system/resourcetuner.service << 'EOF'
+[Unit]
+Description=ResourceTuner Dashboard Service
+After=network.target docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/ResourceTuner
+ExecStart=/home/ubuntu/ResourceTuner/venv/bin/python -m resourcetuner.dashboard --host 0.0.0.0 --port 8000
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable resourcetuner
+systemctl restart resourcetuner
+
+echo "[node-${node_id}] ResourceTuner bootstrap completed."

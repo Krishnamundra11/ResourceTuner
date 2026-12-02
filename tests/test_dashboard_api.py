@@ -703,3 +703,11 @@ def test_unbuilt_ui_says_so_instead_of_pretending(store: EventStore, monkeypatch
         # The API and the old viewer must keep working without the built frontend.
         assert c.get("/api/scenarios").status_code == 200
         assert c.get("/").status_code == 200
+
+
+def test_health_endpoint_returns_ok_without_sampler(store: EventStore):
+    manager = make_manager(store)
+    with client_for(store, manager) as c:
+        resp = c.get("/api/health")
+        assert resp.status_code == 200
+        assert resp.json() == {"status": "ok"}

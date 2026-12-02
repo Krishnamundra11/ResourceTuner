@@ -46,6 +46,13 @@ class StartRunRequest(BaseModel):
 def build_router(store: EventStore, manager: RunManager, sampler: Any | None = None) -> APIRouter:
     router = APIRouter(prefix="/api")
 
+    # --- health check (used by HAProxy / CI rolling deploy checks) -------------------------
+
+    @router.get("/health")
+    def health() -> dict[str, str]:
+        """Lightweight liveness check returning 200 OK without waiting on sampler warmup."""
+        return {"status": "ok"}
+
     # --- live telemetry (unchanged contract, kept for the Overview view) -------------------
 
     @router.get("/snapshot")
