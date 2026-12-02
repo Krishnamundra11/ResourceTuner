@@ -16,5 +16,8 @@ litellm==1.105.0
 # Dev dashboard. 0.141.x: newer FastAPI needs opentelemetry-api>=1.44, google-adk 2.12 needs <=1.42.1.
 fastapi==0.141.1
 uvicorn==0.54.0
+# A2A protocol & Langfuse observability
+a2a-sdk
+langfuse
 # Dev
 pytest==9.1.1
