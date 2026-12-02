@@ -64,3 +64,6 @@ test("the pipeline graph (React Flow) renders real labelled stage nodes via a le
   await expect(page.getByText("Google ADK", { exact: true })).toBeVisible();
   await expect(page.getByText("CrewAI", { exact: true })).toBeVisible();
 });
+
+
+//this file contains tests for the charts in the frontend

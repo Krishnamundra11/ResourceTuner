@@ -42,6 +42,8 @@ test("an unknown hash route renders Overview rather than a blank page", async ({
   await expect(page.getByRole("main").getByRole("heading", { name: "Overview" })).toBeVisible();
 });
 
+//this file contains tests for the empty states and error states in the frontend
+
 test("a cancelled run id in the URL reports not_found rather than a blank screen", async ({ page }) => {
   const res = await page.request.get("/api/runs/does-not-exist");
   expect(res.status()).toBe(404);

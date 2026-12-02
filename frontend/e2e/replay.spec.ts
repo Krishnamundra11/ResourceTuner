@@ -67,3 +67,6 @@ test("switching between recorded runs and legacy cycles never POSTs", async ({ p
   await page.getByRole("tab", { name: "Legacy cycles" }).click();
   expect(nonGet).toEqual([]);
 });
+
+
+//the code for the replaying of the legacy cycles is not working as expected
