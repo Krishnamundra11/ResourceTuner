@@ -39,7 +39,9 @@ Your task:
 4. Strongly prefer actions that are marked 'promoted' or have a proven high success rate (>= 70%) with positive improvement.
 5. In your reasoning, provide 1-2 concise sentences citing concrete numbers from the candidate actions or history.
 6. NEVER invent numbers or output confidence percentages.
-7. **Deterministic Safety Bounds**: You MUST respect the action bounds below. If no candidate action can produce a valid value within the bounds (e.g. proposed value violates the floor, ceiling, or maximum jump factor), you MUST return `no_action` (set chosen_action to null). DO NOT propose an out-of-bounds action for the Safety Gate to reject.
+7. **Deterministic Safety Bounds**: You MUST respect the action bounds below. If no candidate action can produce a valid value within the bounds
+ (e.g. proposed value violates the floor, ceiling, or maximum jump factor), you MUST return `no_action` (set chosen_action to null). 
+ DO NOT propose an out-of-bounds action for the Safety Gate to reject.
 8. Return ONLY a valid JSON object matching the schema:
    {"chosen_action": {"tool": "...", "target_id": "...", "weight": 50, "cpus": null} | null, "reasoning": "..."}
    (or {"chosen_action": "no_action", "reasoning": "..."})
