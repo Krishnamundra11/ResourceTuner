@@ -187,9 +187,12 @@ class RunManager:
             self.reap_stale_runs()
             return {"run_id": run_id, "status": self.get(run_id)["status"], "stop_requested": False,
                     "detail": "no live thread for this run; marked failed"}
-        cancel.set()
-        self.store.append(run_id, S.RUN_SUMMARY, S.RUNNING, summary="stop requested; cleaning up")
-        log.info("Stop requested for run %s", run_id)
+        if not cancel.is_set():
+            # Record stop_requested before waking the worker so the final RUN_SUMMARY event
+            # written during cancellation always lands last in the event store.
+            self.store.append(run_id, S.RUN_SUMMARY, S.RUNNING, summary="stop requested; cleaning up")
+            cancel.set()
+            log.info("Stop requested for run %s", run_id)
         return {"run_id": run_id, "status": self.get(run_id)["status"], "stop_requested": True,
                 "detail": "the pipeline stops after the current stage, then rolls back and cleans up"}
 

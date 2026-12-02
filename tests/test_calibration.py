@@ -1,8 +1,15 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import calibrate_thresholds as ct  # noqa: E402
+
+telemetry_log_required = pytest.mark.skipif(
+    not ct.LOG.is_file(),
+    reason="data/telemetry_log.jsonl not present in this checkout",
+)
 
 
 def test_pct_interpolates():
@@ -93,6 +100,7 @@ def test_preserve_unowned_sections_handles_a_missing_or_empty_file():
     assert ct.preserve_unowned_sections("") == ""
 
 
+@telemetry_log_required
 def test_render_yaml_appends_the_preserved_section_with_one_blank_line_before_it():
     # Real calibration output (from the project's own recorded telemetry), not a hand-built
     # fake shape — `calibrate()`'s return value has many nested fields that are easy to get
@@ -108,6 +116,7 @@ def test_render_yaml_appends_the_preserved_section_with_one_blank_line_before_it
     assert out.rstrip().endswith("window_s: 60")
 
 
+@telemetry_log_required
 def test_write_round_trip_preserves_evaluation_byte_for_byte(tmp_path, monkeypatch):
     """End-to-end against the project's real telemetry data: --write must leave an existing
     `evaluation:` section untouched, byte for byte, while still regenerating contention/classifier."""
